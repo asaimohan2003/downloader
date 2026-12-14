@@ -1,8 +1,14 @@
 import { FlashList } from '@shopify/flash-list';
+import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { GlassIconButton } from '@/components/GlassIconButton';
 import { GlowBackdrop } from '@/components/GlowBackdrop';
+import { showToast } from '@/components/Toast';
+import { hideChromeOnScroll } from '@/lib/scrollChrome';
+import { errorMessage } from '@/lib/store';
+import { chooseExportFolder, getExportFolderName } from '@/services/offlineStorage';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { StatLens } from '@/components/StatLens';
 import { TrackItem } from '@/components/TrackItem';
@@ -12,6 +18,11 @@ import { formatBytes, formatDuration } from '@/lib/format';
 import { playFromList } from '@/services/audioPlayer';
 
 export default function OfflineScreen() {
+  const [folder, setFolder] = useState(getExportFolderName);
+  const pickFolder = () =>
+    chooseExportFolder()
+      .then(setFolder)
+      .catch((e: unknown) => /cancel/i.test(errorMessage(e)) || showToast(errorMessage(e), 'error'));
   const tracks = useLive('offline', getOfflineTracks);
   const bytes = tracks.reduce((sum, t) => sum + (t.sizeBytes ?? 0), 0);
   const seconds = tracks.reduce((sum, t) => sum + t.durationSec, 0);
@@ -25,11 +36,16 @@ export default function OfflineScreen() {
         <FlashList
           data={tracks}
           keyExtractor={(t) => t.id}
+          {...hideChromeOnScroll}
           renderItem={({ item }) => <TrackItem track={item} onPlay={(id) => playFromList(tracks, id)} />}
           contentContainerStyle={{ paddingBottom: BOTTOM_CHROME }}
           ListHeaderComponent={
             <View>
-              <ScreenHeader title="Offline" caption="All files on this phone" />
+              <ScreenHeader
+                title="Offline"
+                caption={folder ? `Also saved to: ${folder}` : 'Tap the folder to pick where files are saved'}
+                right={<GlassIconButton icon="folder-open-outline" label="Choose save folder" onPress={pickFolder} />}
+              />
               <StatLens
                 left={{ label: 'Lossless', value: String(lossless) }}
                 center={{ label: 'Tracks', value: String(tracks.length) }}

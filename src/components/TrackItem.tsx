@@ -1,11 +1,11 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { openTrackActions } from '@/components/TrackActions';
 import { colors, fonts, limeGlowShadow, text } from '@/constants/theme';
 import { formatDuration } from '@/lib/format';
-import { useIsCurrent, useIsPlaying } from '@/services/audioPlayer';
+import { useIsCurrent, useIsLoading, useIsPlaying } from '@/services/audioPlayer';
 import { useDownloadState } from '@/services/offlineStorage';
 import type { Track } from '@/types/models';
 
@@ -17,12 +17,13 @@ interface Props {
 export function TrackItem({ track, onPlay }: Props) {
   const isCurrent = useIsCurrent(track.id);
   const isPlaying = useIsPlaying() && isCurrent;
+  const loading = useIsLoading() && isCurrent;
   const download = useDownloadState(track.id);
   const offline = track.localUri !== null;
 
   return (
     <Pressable
-      onPress={() => (offline ? onPlay(track.id) : openTrackActions(track))}
+      onPress={() => onPlay(track.id)}
       onLongPress={() => openTrackActions(track)}
       delayLongPress={300}
       android_ripple={{ color: colors.limeMuted }}
@@ -38,7 +39,11 @@ export function TrackItem({ track, onPlay }: Props) {
         />
         {isCurrent ? (
           <View style={styles.thumbOverlay}>
-            <Ionicons name={isPlaying ? 'pause' : 'play'} size={18} color={colors.lime} />
+            {loading ? (
+              <ActivityIndicator size="small" color={colors.lime} />
+            ) : (
+              <Ionicons name={isPlaying ? 'pause' : 'play'} size={18} color={colors.lime} />
+            )}
           </View>
         ) : null}
       </View>

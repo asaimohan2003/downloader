@@ -13,7 +13,11 @@ import { BOTTOM_CHROME, colors, text } from '@/constants/theme';
 import { getPlaylist, getPlaylistTracks, useLive } from '@/db/database';
 import { useSync } from '@/hooks/useSync';
 import { formatDuration, formatSyncedAt } from '@/lib/format';
+import { showToast } from '@/components/Toast';
+import { hideChromeOnScroll } from '@/lib/scrollChrome';
+import { errorMessage } from '@/lib/store';
 import { playFromList } from '@/services/audioPlayer';
+import { downloadAllFromServer } from '@/services/offlineStorage';
 import { syncPlaylistTracks } from '@/services/youtubeService';
 
 export default function PlaylistScreen() {
@@ -24,6 +28,13 @@ export default function PlaylistScreen() {
   const { refreshing, run } = useSync(job);
   const neverSynced = !playlist?.lastSyncedAt;
   const seconds = tracks.reduce((sum, t) => sum + t.durationSec, 0);
+
+  const downloadAll = () => {
+    showToast('Downloading playlist…');
+    downloadAllFromServer(tracks)
+      .then((failed) => showToast(failed ? `${failed} track(s) failed` : 'Playlist saved offline', failed ? 'error' : undefined))
+      .catch((e: unknown) => showToast(errorMessage(e), 'error'));
+  };
 
   useEffect(() => {
     if (neverSynced) void run(true);
@@ -36,6 +47,7 @@ export default function PlaylistScreen() {
         <FlashList
           data={tracks}
           keyExtractor={(t) => t.id}
+          {...hideChromeOnScroll}
           renderItem={({ item }) => <TrackItem track={item} onPlay={(trackId) => playFromList(tracks, trackId)} />}
           contentContainerStyle={{ paddingBottom: BOTTOM_CHROME - 50 }}
           refreshControl={
@@ -53,13 +65,14 @@ export default function PlaylistScreen() {
                 title={playlist?.title ?? 'Playlist'}
                 caption={formatSyncedAt(playlist?.lastSyncedAt ?? null)}
                 left={<GlassIconButton icon="chevron-back" label="Back" onPress={() => router.back()} />}
+                right={<GlassIconButton icon="cloud-download-outline" label="Download all" onPress={downloadAll} disabled={tracks.length === 0} />}
               />
               <StatLens
                 left={{ label: 'Offline', value: String(playlist?.offlineCount ?? 0) }}
                 center={{ label: 'Tracks', value: String(tracks.length) }}
                 right={{ label: 'Time', value: formatDuration(seconds) }}
               />
-              <Text style={[text.label, styles.section]}>Tap ↓ to save · long-press for options</Text>
+              <Text style={[text.label, styles.section]}>Tap to play · ↓ to save · long-press for options</Text>
             </View>
           }
           ListEmptyComponent={

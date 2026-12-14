@@ -9,7 +9,7 @@ import { colors, fonts, glass, limeGlowShadow, text } from '@/constants/theme';
 import { formatBytes } from '@/lib/format';
 import { createStore, errorMessage, useStore } from '@/lib/store';
 import { stopIfQueued } from '@/services/audioPlayer';
-import { cancelDownload, deleteOfflineFile, downloadFromUrl, importAudioFile, useDownloadState } from '@/services/offlineStorage';
+import { cancelDownload, deleteOfflineFile, downloadFromServer, downloadFromUrl, importAudioFile, useDownloadState } from '@/services/offlineStorage';
 import type { Track } from '@/types/models';
 
 const sheetStore = createStore<Track | null>(null);
@@ -53,6 +53,13 @@ function Sheet({ track }: { track: Track }) {
       .catch((e: unknown) => showToast(errorMessage(e), 'error'));
   };
 
+  const startServerDownload = () => {
+    close();
+    downloadFromServer(track.id)
+      .then(() => showToast(`${track.title} — offline ready`))
+      .catch((e: unknown) => showToast(errorMessage(e), 'error'));
+  };
+
   const remove = () => {
     if (!track.localUri) return;
     try {
@@ -78,6 +85,9 @@ function Sheet({ track }: { track: Track }) {
           {track.localUri && track.format ? ` · ${track.format} · ${size.value} ${size.unit}` : ''}
         </Text>
 
+        {!track.localUri && !downloading ? (
+          <Action icon="cloud-download-outline" label="Download audio" hint="Converted by your server · M4A" onPress={startServerDownload} />
+        ) : null}
         <Action icon="folder-open-outline" label="Import high-res file" hint="FLAC · WAV · AIFF · MP3 320" onPress={importFile} />
 
         <Text style={[text.label, styles.section]}>Direct audio URL</Text>

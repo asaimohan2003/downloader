@@ -46,7 +46,10 @@ export default function RootLayout() {
 
 function PlayerDock() {
   const insets = useSafeAreaInsets();
-  const inTabs = useSegments()[0] === '(tabs)';
+  const segments = useSegments() as string[];
+  const inTabs = segments[0] === '(tabs)';
+  // The full Player tab already shows these controls.
+  if (segments[1] === 'player') return null;
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <MiniPlayer bottom={insets.bottom + (inTabs ? TAB_BAR_HEIGHT + 14 : 12)} />

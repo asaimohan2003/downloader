@@ -15,6 +15,7 @@ import { BOTTOM_CHROME, colors, fonts, glass, text } from '@/constants/theme';
 import { getMeta, getPlaylists, getStorageStats, removePlaylist, useLive } from '@/db/database';
 import { useSync } from '@/hooks/useSync';
 import { formatBytes, formatSyncedAt } from '@/lib/format';
+import { hideChromeOnScroll } from '@/lib/scrollChrome';
 import { useStore } from '@/lib/store';
 import { authStore, signOut } from '@/services/authService';
 import { syncPlaylists } from '@/services/youtubeService';
@@ -47,6 +48,7 @@ export default function CrateScreen() {
         <FlashList
           data={playlists}
           keyExtractor={(p) => p.id}
+          {...hideChromeOnScroll}
           renderItem={({ item }) => <PlaylistRow playlist={item} />}
           contentContainerStyle={{ paddingBottom: BOTTOM_CHROME }}
           refreshControl={

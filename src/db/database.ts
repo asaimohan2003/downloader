@@ -109,7 +109,40 @@ export function getMeta(key: string): string | null {
   return db.getFirstSync<{ value: string }>('SELECT value FROM meta WHERE key = ?', key)?.value ?? null;
 }
 
+export function setMeta(key: string, value: string): void {
+  db.runSync('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', key, value);
+}
+
+export function getTrack(id: string): Track | null {
+  return db.getFirstSync<Track>('SELECT * FROM tracks WHERE id = ?', id);
+}
+
+/** Rows for the given ids, in the same order; ids with no row are skipped. */
+export function getTracksByIds(ids: string[]): Track[] {
+  if (ids.length === 0) return [];
+  const rows = db.getAllSync<Track>(`SELECT * FROM tracks WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
+  const byId = new Map(rows.map((t) => [t.id, t]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
 // ---------- writes ----------
+
+/** Stores search results so they can be downloaded; existing rows (and their offline files) are untouched. */
+export function ensureTracks(tracks: RemoteTrack[]): void {
+  db.withTransactionSync(() => {
+    for (const t of tracks) {
+      db.runSync(
+        'INSERT OR IGNORE INTO tracks (id, title, artist, thumbnail, durationSec) VALUES (?, ?, ?, ?, ?)',
+        t.id,
+        t.title,
+        t.artist,
+        t.thumbnail,
+        t.durationSec,
+      );
+    }
+  });
+  bump();
+}
 
 export interface RemotePlaylist {
   id: string;

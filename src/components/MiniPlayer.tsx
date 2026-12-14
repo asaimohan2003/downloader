@@ -1,11 +1,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 
 import { colors, fonts, glass, limeGlowShadow, text } from '@/constants/theme';
 import { formatDuration } from '@/lib/format';
+import { useIsScrolling } from '@/lib/scrollChrome';
 import {
   next,
   previous,
@@ -13,6 +14,7 @@ import {
   togglePlay,
   useCurrentTrack,
   useDuration,
+  useIsLoading,
   useIsPlaying,
   usePosition,
 } from '@/services/audioPlayer';
@@ -20,13 +22,28 @@ import {
 export function MiniPlayer({ bottom }: { bottom: number }) {
   const track = useCurrentTrack();
   const playing = useIsPlaying();
+  const loading = useIsLoading();
+  const scrolling = useIsScrolling();
   if (!track) return null;
 
   return (
     <Animated.View
       entering={FadeInDown.duration(240)}
       exiting={FadeOutDown.duration(200)}
-      style={[glass.card, styles.wrap, { bottom }]}>
+      pointerEvents={scrolling ? 'none' : 'auto'}
+      style={[styles.pos, { bottom }]}>
+      {/* Slides away while a list scrolls (CSS transition runs on the UI thread). */}
+      <Animated.View
+        style={[
+          glass.card,
+          styles.wrap,
+          {
+            opacity: scrolling ? 0 : 1,
+            transform: [{ translateY: scrolling ? 90 : 0 }],
+            transitionProperty: ['opacity', 'transform'],
+            transitionDuration: 220,
+          },
+        ]}>
       <View style={styles.row}>
         <Image source={track.thumbnail} style={styles.art} contentFit="cover" cachePolicy="disk" />
         <View style={styles.meta}>
@@ -34,7 +51,7 @@ export function MiniPlayer({ bottom }: { bottom: number }) {
             {track.title}
           </Text>
           <Text style={text.label} numberOfLines={1}>
-            {track.artist} · {track.format}
+            {loading ? 'Loading…' : `${track.artist} · ${track.format ?? 'STREAM'}`}
           </Text>
         </View>
         <Control icon="play-skip-back" label="Previous" onPress={previous} />
@@ -42,11 +59,16 @@ export function MiniPlayer({ bottom }: { bottom: number }) {
           accessibilityLabel={playing ? 'Pause' : 'Play'}
           onPress={togglePlay}
           style={({ pressed }) => [styles.play, pressed && { transform: [{ scale: 0.92 }] }]}>
-          <Ionicons name={playing ? 'pause' : 'play'} size={22} color={colors.onLime} style={!playing && { marginLeft: 2 }} />
+          {loading ? (
+            <ActivityIndicator color={colors.onLime} />
+          ) : (
+            <Ionicons name={playing ? 'pause' : 'play'} size={22} color={colors.onLime} style={!playing && { marginLeft: 2 }} />
+          )}
         </Pressable>
         <Control icon="play-skip-forward" label="Next" onPress={next} />
       </View>
       <Scrubber />
+      </Animated.View>
     </Animated.View>
   );
 }
@@ -60,7 +82,7 @@ function Control({ icon, label, onPress }: { icon: 'play-skip-back' | 'play-skip
 }
 
 /** Isolated so 4Hz position updates only re-render this subtree. */
-function Scrubber() {
+export function Scrubber() {
   const position = usePosition();
   const duration = useDuration();
   const [width, setWidth] = useState(0);
@@ -98,10 +120,8 @@ function Scrubber() {
 }
 
 const styles = StyleSheet.create({
+  pos: { position: 'absolute', left: 12, right: 12 },
   wrap: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
     borderRadius: 28,
     paddingHorizontal: 12,
     paddingTop: 10,

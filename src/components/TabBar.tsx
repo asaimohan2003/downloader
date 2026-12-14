@@ -7,7 +7,10 @@ import { glass } from '@/constants/theme';
 
 const ICONS = {
   index: { on: 'disc', off: 'disc-outline', label: 'Crate' },
+  search: { on: 'search', off: 'search-outline', label: 'Search' },
   offline: { on: 'cloud-done', off: 'cloud-done-outline', label: 'Offline files' },
+  player: { on: 'musical-notes', off: 'musical-notes-outline', label: 'Player' },
+  profile: { on: 'person', off: 'person-outline', label: 'Profile' },
 } as const;
 
 export const TAB_BAR_HEIGHT = 72;
