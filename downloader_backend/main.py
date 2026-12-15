@@ -35,7 +35,14 @@ BASE = {
     "retries": 5,
     "js_runtimes": {"node": {}},
     "format": "bestaudio[ext=m4a]/bestaudio",
+    # android client is less bot-sensitive on datacenter IPs; cookies still required on Render-class hosts.
+    "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
 }
+
+# Netscape cookies.txt next to this file (local) or mounted at the same path in Docker (/app/cookies.txt).
+_cookies = Path(os.environ.get("YTDLP_COOKIES_FILE", Path(__file__).with_name("cookies.txt")))
+if _cookies.is_file():
+    BASE["cookiefile"] = str(_cookies)
 
 app = FastAPI(title="Downloader backend")
 
