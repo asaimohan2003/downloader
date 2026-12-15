@@ -1,8 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import type { ComponentProps } from 'react';
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -17,7 +16,6 @@ import { hideChromeOnScroll } from '@/lib/scrollChrome';
 import { errorMessage, useStore } from '@/lib/store';
 import { authStore, signOut } from '@/services/authService';
 import { chooseExportFolder, getExportFolderName } from '@/services/offlineStorage';
-import { cookiesOnServer } from '@/services/youtubeCookies';
 
 const SERVER = process.env.EXPO_PUBLIC_DOWNLOAD_API_URL?.replace(/^https?:\/\//, '') ?? 'Not configured';
 
@@ -26,13 +24,6 @@ export default function ProfileScreen() {
   const playlists = useLive('playlists', getPlaylists);
   const stats = useLive('stats', getStorageStats);
   const [folder, setFolder] = useState(getExportFolderName);
-  const [ytOk, setYtOk] = useState(false);
-
-  useFocusEffect(
-    useCallback(() => {
-      void cookiesOnServer().then(setYtOk).catch(() => setYtOk(false));
-    }, []),
-  );
   const size = formatBytes(stats.bytes);
   const initial = (user?.name ?? user?.email ?? '?').charAt(0).toUpperCase();
 
@@ -78,14 +69,6 @@ export default function ProfileScreen() {
 
           <Text style={[text.label, styles.section]}>Settings</Text>
           <View style={[glass.card, styles.card]}>
-            <Row
-              icon="shield-checkmark-outline"
-              label="Verify YouTube"
-              value={ytOk ? 'Cookies on server — tap to refresh' : 'Solve captcha on this phone'}
-              onPress={() => router.push('/youtube-verify')}
-              chevron
-            />
-            <View style={styles.sep} />
             <Row
               icon="folder-open-outline"
               label="Save folder"

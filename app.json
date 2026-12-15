@@ -61,8 +61,7 @@
           ]
         }
       ],
-      "expo-asset",
-      "@preeternal/react-native-cookie-manager"
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true,

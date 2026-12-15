@@ -2,13 +2,8 @@
 
 Run:  uvicorn main:app --host 0.0.0.0 --port 5000
 Auth: `x-api-key` header, or `?key=` for players that can't send headers.
-
-YouTube bot checks can't be solved inside the app. Export cookies from a browser
-session that already passed the captcha/login, then set YOUTUBE_COOKIES or
-PUT /api/download/cookies (see README).
 """
 import asyncio
-import base64
 import os
 import re
 import shutil
@@ -31,48 +26,16 @@ if not API_KEY:
 
 CHUNK = 2 * 1024 * 1024  # YouTube throttles open-ended requests, so fetch bounded chunks
 MIME = {".m4a": "audio/mp4", ".mp4": "audio/mp4", ".mp3": "audio/mpeg", ".webm": "audio/webm", ".opus": "audio/ogg", ".ogg": "audio/ogg"}
-COOKIES_PATH = Path(os.environ.get("YOUTUBE_COOKIES_FILE") or Path(tempfile.gettempdir()) / "youtube-cookies.txt")
-
-
-def _write_cookies(text: str) -> Path:
-    text = text.strip()
-    if not text.startswith("#") and "\t" not in text:
-        try:
-            text = base64.b64decode(text).decode("utf-8")
-        except Exception as e:
-            raise ValueError("Cookies must be Netscape format (or base64 of that)") from e
-    if "youtube.com" not in text and ".youtube.com" not in text:
-        raise ValueError("Cookie file has no youtube.com entries")
-    COOKIES_PATH.write_text(text, encoding="utf-8")
-    return COOKIES_PATH
-
-
-def _bootstrap_cookies() -> None:
-    raw = os.environ.get("YOUTUBE_COOKIES", "").strip()
-    if raw:
-        _write_cookies(raw)
-    elif path := os.environ.get("YOUTUBE_COOKIES_FILE"):
-        if not Path(path).is_file():
-            raise RuntimeError(f"YOUTUBE_COOKIES_FILE not found: {path}")
-
-
-_bootstrap_cookies()
-
 
 # YouTube needs a JS runtime to solve its signature challenge; without one, downloads randomly 403.
-def opts(**extra) -> dict:
-    base = {
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "retries": 5,
-        "js_runtimes": {"node": {}},
-        "format": "bestaudio[ext=m4a]/bestaudio",
-        **extra,
-    }
-    if COOKIES_PATH.is_file():
-        base["cookiefile"] = str(COOKIES_PATH)
-    return base
+BASE = {
+    "quiet": True,
+    "no_warnings": True,
+    "noplaylist": True,
+    "retries": 5,
+    "js_runtimes": {"node": {}},
+    "format": "bestaudio[ext=m4a]/bestaudio",
+}
 
 app = FastAPI(title="Downloader backend")
 
@@ -89,11 +52,7 @@ async def validation_error(_: Request, e: RequestValidationError):
 
 @app.get("/health")
 def health():
-    return {
-        "message": "Health check passed",
-        "status": "OK",
-        "cookies": COOKIES_PATH.is_file(),
-    }
+    return {"message": "Health check passed", "status": "OK"}
 
 
 def auth(request: Request, key: str | None = Query(None)):
@@ -102,30 +61,6 @@ def auth(request: Request, key: str | None = Query(None)):
 
 
 router = APIRouter(prefix="/api/download", dependencies=[Depends(auth)])
-
-# Stream state (also cleared when cookies are replaced).
-resolved: dict[str, dict] = {}
-no_direct: set[str] = set()
-
-
-# PUT /api/download/cookies  body = Netscape cookies.txt (or base64 of it). No redeploy needed.
-@router.put("/cookies")
-async def upload_cookies(request: Request):
-    body = (await request.body()).decode("utf-8", errors="replace").strip()
-    if not body:
-        raise HTTPException(400, "Paste Netscape youtube.com cookies in the request body")
-    try:
-        _write_cookies(body)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    resolved.clear()
-    no_direct.clear()
-    return {"message": "Cookies saved", "cookies": True}
-
-
-@router.get("/cookies")
-def cookies_status():
-    return {"cookies": COOKIES_PATH.is_file()}
 
 
 def parse_video_id(text: str) -> str:
@@ -152,7 +87,7 @@ def error_detail(e: Exception) -> str:
 @router.get("/search")
 def search(q: str = Query(..., min_length=1), limit: int = Query(15, ge=1, le=30)):
     try:
-        with yt_dlp.YoutubeDL(opts(extract_flat=True)) as ydl:
+        with yt_dlp.YoutubeDL({**BASE, "extract_flat": True}) as ydl:
             info = ydl.extract_info(f"ytsearch{limit}:{q.strip()}", download=False)
     except Exception as e:
         raise HTTPException(502, f"Search failed: {error_detail(e)}")
@@ -174,11 +109,11 @@ def search(q: str = Query(..., min_length=1), limit: int = Query(15, ge=1, le=30
 def audio(background: BackgroundTasks, id: str, format: str = "m4a"):
     vid = parse_video_id(id)
     tmp = tempfile.mkdtemp(prefix="ytdl-")
-    ydl_opts = opts(outtmpl=f"{tmp}/%(id)s.%(ext)s")
+    opts = {**BASE, "outtmpl": f"{tmp}/%(id)s.%(ext)s"}
     if format == "mp3":
-        ydl_opts |= {"format": "bestaudio/best", "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3"}]}
+        opts |= {"format": "bestaudio/best", "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3"}]}
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        with yt_dlp.YoutubeDL(opts) as ydl:
             ydl.download([watch_url(vid)])
         file = next(Path(tmp).iterdir())
     except Exception as e:
@@ -190,13 +125,15 @@ def audio(background: BackgroundTasks, id: str, format: str = "m4a"):
 
 # ---- streaming (play before download) ----
 # ponytail: caches live in this process / the OS tmp dir; add expiry or a size cap if it runs for months.
+resolved: dict[str, dict] = {}  # id -> {"url", "headers"}; stream URLs stay valid for hours, so seeks are instant
+no_direct: set[str] = set()  # ids whose direct URL 403s for us; they go straight to the file cache
 CACHE_DIR = Path(tempfile.gettempdir()) / "ytstream-cache"
 cache_locks: dict[str, asyncio.Lock] = {}
 
 
 def resolve(vid: str) -> dict:
     if vid not in resolved:
-        with yt_dlp.YoutubeDL(opts()) as ydl:
+        with yt_dlp.YoutubeDL(BASE) as ydl:
             info = ydl.extract_info(watch_url(vid), download=False)
         resolved[vid] = {"url": info["url"], "headers": info.get("http_headers", {})}
     return resolved[vid]
@@ -208,7 +145,7 @@ def find_cached(vid: str) -> Path | None:
 
 def download_to_cache(vid: str) -> None:
     CACHE_DIR.mkdir(exist_ok=True)
-    with yt_dlp.YoutubeDL(opts(outtmpl=f"{CACHE_DIR}/%(id)s.%(ext)s")) as ydl:
+    with yt_dlp.YoutubeDL({**BASE, "outtmpl": f"{CACHE_DIR}/%(id)s.%(ext)s"}) as ydl:
         ydl.download([watch_url(vid)])
 
 

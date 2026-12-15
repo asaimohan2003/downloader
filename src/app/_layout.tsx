@@ -32,7 +32,6 @@ export default function RootLayout() {
         <Stack.Protected guard={signedIn}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="playlist/[id]" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="youtube-verify" options={{ animation: 'slide_from_bottom', presentation: 'modal' }} />
         </Stack.Protected>
         <Stack.Protected guard={!signedIn}>
           <Stack.Screen name="login" />
