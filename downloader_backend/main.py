@@ -39,9 +39,11 @@ BASE = {
     "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
 }
 
-# Netscape cookies.txt next to this file (local) or mounted at the same path in Docker (/app/cookies.txt).
-_cookies = Path(os.environ.get("YTDLP_COOKIES_FILE", Path(__file__).with_name("cookies.txt")))
-if _cookies.is_file():
+# Netscape cookies: copy to /tmp so yt-dlp can rewrite them (Render secret files are read-only).
+_cookies_src = Path(os.environ.get("YTDLP_COOKIES_FILE", Path(__file__).with_name("cookies.txt")))
+if _cookies_src.is_file():
+    _cookies = Path(tempfile.gettempdir()) / "yt-cookies.txt"
+    shutil.copy(_cookies_src, _cookies)
     BASE["cookiefile"] = str(_cookies)
 
 app = FastAPI(title="Downloader backend")
@@ -59,7 +61,7 @@ async def validation_error(_: Request, e: RequestValidationError):
 
 @app.get("/health")
 def health():
-    return {"message": "Health check passed", "status": "OK"}
+    return {"message": "Health check passed build 0.00", "status": "OK"}
 
 
 def auth(request: Request, key: str | None = Query(None)):
