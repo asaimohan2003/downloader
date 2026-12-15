@@ -70,12 +70,11 @@ def _load_cookies() -> Path | None:
 _cookies = _load_cookies()
 if _cookies:
     BASE["cookiefile"] = str(_cookies)
-    # android/ios are skipped when cookies are set → "Requested format is not available".
-    # Use cookie-capable clients instead (yt-dlp defaults for logged-in).
-    BASE["extractor_args"] = {"youtube": {"player_client": ["tv", "web_embedded", "web"]}}
-    log("player_client=tv,web_embedded,web (cookies on)")
+    # Do NOT force android/ios (skipped with cookies) or tv (often empty).
+    # Let yt-dlp pick logged-in defaults (currently tv_downgraded + web).
+    log("cookies on — using yt-dlp default player clients")
 else:
-    # No cookies: android avoids some bot checks on residential IPs; datacenter still needs cookies.
+    # No cookies: android can help on residential IPs; datacenter hosts still need cookies.
     BASE["extractor_args"] = {"youtube": {"player_client": ["android", "web"]}}
     log("player_client=android,web (no cookies)")
 
