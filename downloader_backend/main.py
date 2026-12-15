@@ -34,7 +34,8 @@ BASE = {
     "noplaylist": True,
     "retries": 5,
     "js_runtimes": {"node": {}},
-    "format": "bestaudio[ext=m4a]/bestaudio",
+    # android often has no m4a; fall back to any audio then any best stream.
+    "format": "bestaudio[ext=m4a]/bestaudio/best",
     # android client is less bot-sensitive on datacenter IPs; cookies still required on Render-class hosts.
     "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
 }
