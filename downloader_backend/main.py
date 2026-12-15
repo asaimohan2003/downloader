@@ -34,10 +34,8 @@ BASE = {
     "noplaylist": True,
     "retries": 5,
     "js_runtimes": {"node": {}},
-    # android often has no m4a; fall back to any audio then any best stream.
+    # Prefer m4a audio; fall back to any audio / any best muxed stream.
     "format": "bestaudio[ext=m4a]/bestaudio/best",
-    # android client is less bot-sensitive on datacenter IPs; cookies still required on Render-class hosts.
-    "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
 }
 
 def log(msg: str) -> None:
@@ -72,6 +70,14 @@ def _load_cookies() -> Path | None:
 _cookies = _load_cookies()
 if _cookies:
     BASE["cookiefile"] = str(_cookies)
+    # android/ios are skipped when cookies are set → "Requested format is not available".
+    # Use cookie-capable clients instead (yt-dlp defaults for logged-in).
+    BASE["extractor_args"] = {"youtube": {"player_client": ["tv", "web_embedded", "web"]}}
+    log("player_client=tv,web_embedded,web (cookies on)")
+else:
+    # No cookies: android avoids some bot checks on residential IPs; datacenter still needs cookies.
+    BASE["extractor_args"] = {"youtube": {"player_client": ["android", "web"]}}
+    log("player_client=android,web (no cookies)")
 
 app = FastAPI(title="Downloader backend")
 
@@ -88,7 +94,7 @@ async def validation_error(_: Request, e: RequestValidationError):
 
 @app.get("/health")
 def health():
-    return {"message": "Health check passed build 0.01", "status": "OK"}
+    return {"message": "Health check passed build 0.03", "status": "OK"}
 
 
 def auth(request: Request, key: str | None = Query(None)):
