@@ -39,11 +39,37 @@ BASE = {
     "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
 }
 
-# Netscape cookies: copy to /tmp so yt-dlp can rewrite them (Render secret files are read-only).
-_cookies_src = Path(os.environ.get("YTDLP_COOKIES_FILE", Path(__file__).with_name("cookies.txt")))
-if _cookies_src.is_file():
-    _cookies = Path(tempfile.gettempdir()) / "yt-cookies.txt"
-    shutil.copy(_cookies_src, _cookies)
+def log(msg: str) -> None:
+    print(f"[yt] {msg}", flush=True)
+
+
+def _load_cookies() -> Path | None:
+    """Find Netscape cookies and copy to /tmp (Render secret files are read-only)."""
+    dest = Path(tempfile.gettempdir()) / "yt-cookies.txt"
+    # Raw contents via env (optional alternative to a secret file).
+    raw = os.environ.get("YTDLP_COOKIES", "").strip()
+    if raw:
+        dest.write_text(raw if raw.startswith("#") else "# Netscape HTTP Cookie File\n" + raw, encoding="utf-8")
+        return dest
+    candidates = []
+    if os.environ.get("YTDLP_COOKIES_FILE"):
+        candidates.append(Path(os.environ["YTDLP_COOKIES_FILE"]))
+    candidates += [
+        Path(__file__).with_name("cookies.txt"),  # local / next to main.py
+        Path("/etc/secrets/cookies.txt"),  # Render Secret Files default
+        Path("/app/cookies.txt"),
+    ]
+    for src in candidates:
+        if src.is_file():
+            shutil.copy(src, dest)
+            log(f"cookies loaded from {src} -> {dest} ({dest.stat().st_size} bytes)")
+            return dest
+    log(f"cookies missing (tried: {', '.join(str(p) for p in candidates)})")
+    return None
+
+
+_cookies = _load_cookies()
+if _cookies:
     BASE["cookiefile"] = str(_cookies)
 
 app = FastAPI(title="Downloader backend")
@@ -61,7 +87,7 @@ async def validation_error(_: Request, e: RequestValidationError):
 
 @app.get("/health")
 def health():
-    return {"message": "Health check passed build 0.00", "status": "OK"}
+    return {"message": "Health check passed build 0.01", "status": "OK"}
 
 
 def auth(request: Request, key: str | None = Query(None)):
@@ -95,12 +121,14 @@ def error_detail(e: Exception) -> str:
 # GET /api/download/search?q=<text>&limit=15  -> [{ id, title, artist, durationSec, thumbnail }]
 @router.get("/search")
 def search(q: str = Query(..., min_length=1), limit: int = Query(15, ge=1, le=30)):
+    log(f"search q={q!r} limit={limit}")
     try:
         with yt_dlp.YoutubeDL({**BASE, "extract_flat": True}) as ydl:
             info = ydl.extract_info(f"ytsearch{limit}:{q.strip()}", download=False)
     except Exception as e:
+        log(f"search failed: {error_detail(e)}")
         raise HTTPException(502, f"Search failed: {error_detail(e)}")
-    return [
+    hits = [
         {
             "id": v["id"],
             "title": v.get("title") or "",
@@ -111,12 +139,15 @@ def search(q: str = Query(..., min_length=1), limit: int = Query(15, ge=1, le=30
         for v in info.get("entries", [])
         if v and v.get("duration")
     ]
+    log(f"search ok count={len(hits)}")
+    return hits
 
 
 # GET /api/download/audio?id=<videoId|url>&format=m4a|mp3   (mp3 needs ffmpeg on the server)
 @router.get("/audio")
 def audio(background: BackgroundTasks, id: str, format: str = "m4a"):
     vid = parse_video_id(id)
+    log(f"audio start id={vid} format={format} cookies={'yes' if 'cookiefile' in BASE else 'no'}")
     tmp = tempfile.mkdtemp(prefix="ytdl-")
     opts = {**BASE, "outtmpl": f"{tmp}/%(id)s.%(ext)s"}
     if format == "mp3":
@@ -127,7 +158,9 @@ def audio(background: BackgroundTasks, id: str, format: str = "m4a"):
         file = next(Path(tmp).iterdir())
     except Exception as e:
         shutil.rmtree(tmp, ignore_errors=True)
+        log(f"audio failed id={vid}: {error_detail(e)}")
         raise HTTPException(502, f"Download failed: {error_detail(e)}")
+    log(f"audio ok id={vid} file={file.name} size={file.stat().st_size}")
     background.add_task(shutil.rmtree, tmp, True)
     return FileResponse(file, filename=file.name, media_type=MIME.get(file.suffix, "application/octet-stream"))
 
@@ -142,9 +175,11 @@ cache_locks: dict[str, asyncio.Lock] = {}
 
 def resolve(vid: str) -> dict:
     if vid not in resolved:
+        log(f"resolve extract id={vid}")
         with yt_dlp.YoutubeDL(BASE) as ydl:
             info = ydl.extract_info(watch_url(vid), download=False)
         resolved[vid] = {"url": info["url"], "headers": info.get("http_headers", {})}
+        log(f"resolve ok id={vid}")
     return resolved[vid]
 
 
@@ -153,6 +188,7 @@ def find_cached(vid: str) -> Path | None:
 
 
 def download_to_cache(vid: str) -> None:
+    log(f"cache download id={vid}")
     CACHE_DIR.mkdir(exist_ok=True)
     with yt_dlp.YoutubeDL({**BASE, "outtmpl": f"{CACHE_DIR}/%(id)s.%(ext)s"}) as ydl:
         ydl.download([watch_url(vid)])
@@ -165,6 +201,7 @@ async def cached_file(vid: str) -> Path:
         file = find_cached(vid)
     if not file:
         raise RuntimeError("yt-dlp produced no file")
+    log(f"cache hit id={vid} file={file.name} size={file.stat().st_size}")
     return file
 
 
@@ -215,18 +252,24 @@ async def proxy(request: Request, src: dict) -> StreamingResponse:
 @router.get("/stream")
 async def stream(request: Request, id: str):
     vid = parse_video_id(id)
+    rng = request.headers.get("range", "-")
+    log(f"stream start id={vid} range={rng} cookies={'yes' if 'cookiefile' in BASE else 'no'}")
     if vid not in no_direct:
         try:
-            return await proxy(request, await asyncio.to_thread(resolve, vid))
+            resp = await proxy(request, await asyncio.to_thread(resolve, vid))
+            log(f"stream direct ok id={vid}")
+            return resp
         except Exception as e:
-            print(f"direct stream failed for {vid}: {e}")
+            log(f"stream direct failed id={vid}: {error_detail(e)}")
             resolved.pop(vid, None)
             no_direct.add(vid)
     # Some YouTube clients hand out URLs only yt-dlp itself can fetch: let yt-dlp download once, then serve the file.
     try:
         file = await cached_file(vid)
     except Exception as e:
+        log(f"stream failed id={vid}: {error_detail(e)}")
         raise HTTPException(502, f"Stream failed: {error_detail(e)}")
+    log(f"stream file ok id={vid}")
     return FileResponse(file, media_type=MIME.get(file.suffix, "application/octet-stream"))
 
 

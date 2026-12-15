@@ -109,9 +109,12 @@ async function exportToFolder(trackId: string, src: File, ext: string): Promise<
 const SERVER_URL = process.env.EXPO_PUBLIC_DOWNLOAD_API_URL;
 const SERVER_KEY = process.env.EXPO_PUBLIC_DOWNLOAD_API_KEY;
 
+const log = (msg: string, ...rest: unknown[]) => console.log(`[download] ${msg}`, ...rest);
+
 /** Asks the personal backend to convert a YouTube video id to audio, then saves it to the crate. */
 export function downloadFromServer(trackId: string): Promise<void> {
   if (!SERVER_URL || !SERVER_KEY) throw new Error('Set EXPO_PUBLIC_DOWNLOAD_API_URL and EXPO_PUBLIC_DOWNLOAD_API_KEY in .env.');
+  log('audio request', { trackId, host: SERVER_URL });
   return downloadFromUrl(trackId, `${SERVER_URL}/api/download/audio?id=${trackId}`, {
     ext: 'm4a',
     headers: { 'x-api-key': SERVER_KEY },
@@ -120,20 +123,31 @@ export function downloadFromServer(trackId: string): Promise<void> {
 
 /** Audio source that streams a track through the personal backend, or null when it isn't configured. */
 export function streamSource(trackId: string): { uri: string } | null {
-  if (!SERVER_URL || !SERVER_KEY) return null;
+  if (!SERVER_URL || !SERVER_KEY) {
+    log('stream skipped — server not configured');
+    return null;
+  }
   // expo-audio playlists ignore request headers, so the key travels in the query string.
-  return { uri: `${SERVER_URL}/api/download/stream?id=${trackId}&key=${SERVER_KEY}` };
+  const uri = `${SERVER_URL}/api/download/stream?id=${trackId}&key=${SERVER_KEY}`;
+  log('stream uri', { trackId, host: SERVER_URL });
+  return { uri };
 }
 
 /** Searches all of YouTube through the personal backend and stores the hits so they can be downloaded. */
 export async function searchYoutube(query: string): Promise<string[]> {
   if (!SERVER_URL || !SERVER_KEY) throw new Error('Set EXPO_PUBLIC_DOWNLOAD_API_URL and EXPO_PUBLIC_DOWNLOAD_API_KEY in .env.');
+  log('search request', { query, host: SERVER_URL });
   const res = await fetch(`${SERVER_URL}/api/download/search?q=${encodeURIComponent(query)}&limit=20`, {
     headers: { 'x-api-key': SERVER_KEY },
   });
-  if (!res.ok) throw new Error(`Search failed (${res.status}). Is your server running?`);
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    log('search failed', { status: res.status, body: body.slice(0, 200) });
+    throw new Error(`Search failed (${res.status}). Is your server running?`);
+  }
   const hits = (await res.json()) as RemoteTrack[];
   ensureTracks(hits);
+  log('search ok', { count: hits.length });
   return hits.map((t) => t.id);
 }
 
@@ -176,16 +190,23 @@ export async function downloadFromUrl(
     },
   });
   tasks.set(trackId, task);
+  log('download start', { trackId, ext, url: url.replace(/([?&]key=)[^&]+/i, '$1***') });
   try {
     const file = await task.downloadAsync();
     if (!file) throw new Error('Download paused');
     // Tasks don't reject on HTTP errors; the server answers with a small JSON body instead of audio.
-    if (opts && file.size < 10_000) throw new Error((await file.text()).slice(0, 200));
+    if (opts && file.size < 10_000) {
+      const errBody = (await file.text()).slice(0, 200);
+      log('download bad response', { trackId, size: file.size, errBody });
+      throw new Error(errBody);
+    }
+    log('download ok', { trackId, size: file.size, ext });
     commit(trackId, file, ext);
     await exportToFolder(trackId, file, ext);
     setDownload(trackId, null);
   } catch (e) {
     if (dest.exists) dest.delete();
+    log('download error', { trackId, message: errorMessage(e), cancelled: task.state === 'cancelled' });
     setDownload(trackId, task.state === 'cancelled' ? null : { status: 'error', message: errorMessage(e) });
     if (task.state !== 'cancelled') throw e;
   } finally {

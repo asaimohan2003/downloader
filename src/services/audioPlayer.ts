@@ -99,8 +99,12 @@ export async function initAudio(): Promise<void> {
 
 /** Offline file when we have one, otherwise a stream from the backend (play before downloading). */
 const sourceOf = (t: Track): AudioSource | null => {
-  if (t.localUri) return { uri: t.localUri, name: t.title };
+  if (t.localUri) {
+    console.log('[player] offline source', { id: t.id });
+    return { uri: t.localUri, name: t.title };
+  }
   const s = streamSource(t.id);
+  console.log('[player] stream source', { id: t.id, ok: !!s });
   return s && { ...s, name: t.title };
 };
 
